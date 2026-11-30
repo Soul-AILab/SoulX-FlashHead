@@ -22,6 +22,11 @@ COMPILE_MODEL = True
 COMPILE_VAE = True
 # use parallel vae to speedup decode/encode, only support WanVAE
 USE_PARALLEL_VAE = True
+# use FP16 accumulation in VAE decoder convolutions; keep tensor I/O dtype
+USE_FP16_VAE_ACCUM = True
+
+# tune cuDNN kernels for fixed input shapes
+torch.backends.cudnn.benchmark = True
 
 def get_cond_image_dict(cond_image_path_or_dir, use_face_crop):
     def get_image(cond_image_path, use_face_crop):
@@ -102,6 +107,7 @@ class FlashHeadPipeline:
                 dtype=self.param_dtype,
                 device=self.device,
                 parallel=(USE_PARALLEL_VAE and self.use_usp),
+                use_fp16_accum=USE_FP16_VAE_ACCUM,
             )
 
             if self.model_type == "pretrained":
