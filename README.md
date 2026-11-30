@@ -21,6 +21,7 @@
 - **Model_Pretrained** is coming soon, providing high-performance weights and experimental foundations for community research.
 
 ## 🔥 News
+- **2026.11.30** - Model_Pro now supports real-time inference on a single RTX 5090 GPU with only a slight loss in visual quality.
 - **2026.03.09** - Online demo on HuggingFace is available now. You can [try it out](https://huggingface.co/spaces/Soul-AILab/SoulX-FlashHead) directly.
 - **2026.03.04** - Gradio app is available now. Both common and streaming mode are supported.
 - **2026.03.02** - The [ComfyUI node](https://github.com/HM-RunningHub/ComfyUI_RH_FlashHead) is now available. Thanks for the comfyui support of [HM-RunningHub](https://github.com/HM-RunningHub).
