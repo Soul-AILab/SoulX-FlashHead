@@ -12,6 +12,7 @@ from transformers import Wav2Vec2FeatureExtractor
 
 from flash_head.src.modules.flash_head_model import WanModelAudioProject
 from flash_head.audio_analysis.wav2vec2 import Wav2Vec2Model
+from flash_head.configs.inference_config import USE_LOSSY_ACCEL
 from flash_head.utils.utils import match_and_blend_colors_torch, resize_and_centercrop
 from flash_head.utils.facecrop import process_image
 
@@ -24,9 +25,6 @@ COMPILE_VAE = True
 USE_PARALLEL_VAE = True
 # use FP16 accumulation in VAE decoder convolutions; keep tensor I/O dtype
 USE_FP16_VAE_ACCUM = True
-
-# tune cuDNN kernels for fixed input shapes
-torch.backends.cudnn.benchmark = True
 
 def get_cond_image_dict(cond_image_path_or_dir, use_face_crop):
     def get_image(cond_image_path, use_face_crop):
@@ -83,6 +81,7 @@ class FlashHeadPipeline:
         """
         self.param_dtype = param_dtype
         self.device = device
+        torch.backends.cudnn.benchmark = USE_LOSSY_ACCEL
         self.rank = dist.get_rank() if dist.is_initialized() else 0
         self.use_usp = use_usp and dist.is_initialized()
         self.model_type = model_type
@@ -107,7 +106,7 @@ class FlashHeadPipeline:
                 dtype=self.param_dtype,
                 device=self.device,
                 parallel=(USE_PARALLEL_VAE and self.use_usp),
-                use_fp16_accum=USE_FP16_VAE_ACCUM,
+                use_fp16_accum=(USE_FP16_VAE_ACCUM and USE_LOSSY_ACCEL),
             )
 
             if self.model_type == "pretrained":
@@ -120,7 +119,7 @@ class FlashHeadPipeline:
         self.model.eval().requires_grad_(False)
         self.model.to(device=self.device, dtype=self.param_dtype)
 
-        if USE_FP8_GEMM:
+        if USE_FP8_GEMM and USE_LOSSY_ACCEL:
             from flash_head.fp8_gemm import enable_fp8_gemm
             enable_fp8_gemm(self.model)
 
@@ -139,7 +138,10 @@ class FlashHeadPipeline:
         self.use_timestep_transform = use_timestep_transform
 
         if COMPILE_MODEL:
-            self.model = torch.compile(self.model, mode="max-autotune-no-cudagraphs")
+            if self.use_ltx:
+                self.model = torch.compile(self.model)
+            else:
+                self.model = torch.compile(self.model, mode="max-autotune-no-cudagraphs")
         if COMPILE_VAE:
             if self.use_ltx:
                 self.vae.model.encode = torch.compile(self.vae.model.encode)

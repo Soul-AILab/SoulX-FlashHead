@@ -22,15 +22,15 @@ class CausalConv3d(nn.Conv3d):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._padding = (
-            0,
-            0,
-            0,
-            0,
+            self.padding[2],
+            self.padding[2],
+            self.padding[1],
+            self.padding[1],
             2 * self.padding[0],
             0,
         )
-        # Keep causal padding explicit; let Conv3d handle spatial padding.
-        self.padding = (0, self.padding[1], self.padding[2])
+        self.padding = (0, 0, 0)
+        self.channels_last = False
         self.fp16_accum = False
 
     def forward(self, x, cache_x=None):
@@ -41,7 +41,8 @@ class CausalConv3d(nn.Conv3d):
             padding[4] -= cache_x.shape[2]
         x = F.pad(x, padding)
 
-        x = x.contiguous(memory_format=torch.channels_last_3d)
+        if self.channels_last:
+            x = x.contiguous(memory_format=torch.channels_last_3d)
         if (self.fp16_accum and x.is_cuda and x.shape[0] == 1
                 and x.dtype in (torch.float16, torch.bfloat16)
                 and not torch.is_grad_enabled()):
@@ -968,6 +969,48 @@ def _video_vae(
     return model
 
 
+_NCDHW_CONV3D_PROBE = {}
+
+
+def _ncdhw_conv3d_needs_channels_last(dtype, device):
+    """Whether Conv3d weights should be held in channels_last_3d.
+
+    Some torch builds (>=2.8 with cu130 on sm_120) stop routing half/bf16 NCDHW
+    Conv3d to cuDNN and fall back to ``slow_conv_dilated3d``, roughly halving VAE
+    decode throughput. Converting the weights to NDHWC restores the cuDNN
+    backend there, but on builds where NCDHW already reaches cuDNN the same
+    conversion pins a layout torch.compile would rather pick itself and costs
+    ~15%. Ask the dispatcher which backend it would select instead of guessing
+    from version numbers.
+    """
+    if not torch.cuda.is_available():
+        return False
+    device = torch.device(device if device is not None else "cuda")
+    if device.type != "cuda":
+        return False
+    if dtype not in (torch.float16, torch.bfloat16):
+        return False
+
+    key = (dtype, torch.cuda.get_device_capability(device))
+    if key in _NCDHW_CONV3D_PROBE:
+        return _NCDHW_CONV3D_PROBE[key]
+
+    needs = False
+    try:
+        x = torch.empty(1, 8, 3, 8, 8, device=device, dtype=dtype)
+        w = torch.empty(8, 8, 3, 3, 3, device=device, dtype=dtype)
+        b = torch.empty(8, device=device, dtype=dtype)
+        backend = torch._C._select_conv_backend(
+            x, w, b, [1, 1, 1], [1, 1, 1], [1, 1, 1], False, [0, 0, 0], 1
+        )
+        needs = backend != torch._C._ConvBackend.Cudnn
+    except Exception as e:  # probe is best-effort; keep the stock layout
+        logger.warning(f"Vae: Conv3d backend probe failed ({e}), keeping NCDHW")
+
+    _NCDHW_CONV3D_PROBE[key] = needs
+    return needs
+
+
 class WanVAE:
     def __init__(
         self,
@@ -1076,9 +1119,15 @@ class WanVAE:
             .to(dtype)
         )
 
-        # Match Conv3d input layout to avoid repeated cuDNN reformat kernels.
-        nn.utils.convert_conv3d_weight_memory_format(self.model, torch.channels_last_3d)
         if use_fp16_accum:
+            # Match input/weight layouts and keep only causal padding explicit.
+            nn.utils.convert_conv3d_weight_memory_format(self.model, torch.channels_last_3d)
+            for layer in self.model.modules():
+                if isinstance(layer, CausalConv3d):
+                    padding = layer._padding
+                    layer.padding = (0, padding[2], padding[0])
+                    layer._padding = (0, 0, 0, 0, padding[4], padding[5])
+                    layer.channels_last = True
             for layer in self.model.decoder.modules():
                 if isinstance(layer, CausalConv3d):
                     layer.fp16_accum = (
@@ -1089,6 +1138,10 @@ class WanVAE:
                     )
                 elif isinstance(layer, Resample) and layer.mode in ("upsample2d", "upsample3d"):
                     layer.fp16_accum = True
+        elif _ncdhw_conv3d_needs_channels_last(dtype, device):
+            logger.info("Vae: NCDHW Conv3d misses cuDNN on this torch build, "
+                        "converting Conv3d weights to channels_last_3d")
+            nn.utils.convert_conv3d_weight_memory_format(self.model, torch.channels_last_3d)
 
     def _calculate_2d_grid(self, latent_height, latent_width, world_size):
         if (latent_height, latent_width, world_size) in self.grid_table:
