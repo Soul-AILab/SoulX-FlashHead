@@ -6,6 +6,7 @@ from typing import Tuple, Optional
 from einops import rearrange
 from diffusers import ModelMixin
 from diffusers.configuration_utils import ConfigMixin, register_to_config
+from flash_head.configs.inference_config import USE_LOSSY_ACCEL
 import torch.cuda.amp as amp
 import torch.distributed as dist
 from xfuser.core.distributed import (
@@ -503,7 +504,8 @@ class WanModelAudioProject(ModelMixin, ConfigMixin):
 
         # RoPE cos/sin table: built once per forward and shared by all blocks (the multi-GPU path builds its own)
         rope = None if self.use_usp else rope_cos_sin(self.freqs, grid_sizes)
-        if (rope is not None and USE_FUSED_RMSNORM_ROPE and FUSED_RMSNORM_ROPE_AVAILABLE and x.is_cuda
+        if (rope is not None and USE_FUSED_RMSNORM_ROPE and USE_LOSSY_ACCEL
+                and FUSED_RMSNORM_ROPE_AVAILABLE and x.is_cuda
                 and x.shape[0] == 1 and x.dtype == torch.bfloat16):
             rope = rope + tuple(t.view(t.shape[0], -1).float() for t in rope)   # + fp32 cos/sin for the fused kernel
         for block in self.blocks:
