@@ -17,7 +17,7 @@
 
 ## ⚡ Highlights
 - **Model_Lite** [Released](https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/tree/main/Model_Lite) get 96 FPS, or 3-concurrent real-time(25+ FPS) streaming on single RTX4090.
-- **Model_Pro** [Released](https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/tree/main/Model_Pro) can generate high-quality videos with 10.8 FPS on single RTX4090, or real-time(25+ FPS) on two RTX5090.
+- **Model_Pro** [Released](https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/tree/main/Model_Pro) can generate high-quality videos with **30.6 FPS** (real-time) on a single RTX 5090 with `FLASHHEAD_LOSSY_ACCEL=1`, and **20.2 FPS** with acceleration disabled.
 - **Model_Pretrained** is coming soon, providing high-performance weights and experimental foundations for community research.
 
 ## 🔥 News
